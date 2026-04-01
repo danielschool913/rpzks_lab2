@@ -1,9 +1,10 @@
 const SPEED_OF_LIGHT = 300000;
 const MAX_RANGE = 200;
 
-const radarHits = Array.from({ length: 360 }, () => []);
+// 360 slots for each degree, holds all hits per angle
+let radarHits = Array.from({ length: 360 }, () => []);
 
-// Glow layer — large soft circles behind the dots
+// background glow layer
 const glowTrace = {
     type: 'scatterpolar',
     r: [], theta: [],
@@ -17,7 +18,7 @@ const glowTrace = {
     }
 };
 
-// Core dots — bright and crisp
+// actual dot on top
 const echoTrace = {
     type: 'scatterpolar',
     r: [], theta: [],
@@ -58,6 +59,7 @@ const layout = {
 
 Plotly.newPlot('radar-chart', [glowTrace, echoTrace], layout);
 
+// flatten all hits into arrays plotly can use
 function getEchoArrays() {
     const r = [], theta = [], colors = [];
     for (let angle = 0; angle < 360; angle++) {
@@ -70,7 +72,7 @@ function getEchoArrays() {
     return { r, theta, colors };
 }
 
-// Only redraw when new data has arrived, at most once per animation frame
+// only redraw when somthing changed, rAF keeps it smooth
 let dirty = false;
 
 function renderLoop() {
@@ -85,16 +87,20 @@ requestAnimationFrame(renderLoop);
 
 const socket = new WebSocket('ws://localhost:4000');
 
-socket.onopen = () => console.log('Connected to radar WebSocket');
+socket.onopen = () => console.log('connected to radar');
 
 socket.onmessage = (event) => {
     const data = JSON.parse(event.data);
-    const angle = data.scanAngle;
+
+    // round the angle so decimals dont break the array index
+    // this happends when measurementsPerRotation is not 360
+    const angle = Math.round(data.scanAngle) % 360;
 
     radarHits[angle] = [];
 
     if (data.echoResponses && data.echoResponses.length > 0) {
         for (const echo of data.echoResponses) {
+            // R = c*t/2, gives us km
             const distanceKm = (SPEED_OF_LIGHT * echo.time) / 2;
             radarHits[angle].push({ r: distanceKm, power: echo.power });
         }
@@ -103,8 +109,8 @@ socket.onmessage = (event) => {
     dirty = true;
 };
 
-socket.onclose = () => console.log('Connection closed');
-socket.onerror = (err) => console.error('WebSocket error:', err);
+socket.onclose = () => console.log('connection closed');
+socket.onerror = (err) => console.error('websocket error:', err);
 
 function updateConfig() {
     const config = {
@@ -113,6 +119,9 @@ function updateConfig() {
         targetSpeed: parseInt(document.getElementById('ts').value)
     };
     const status = document.getElementById('status');
+
+    // wipe stored hits so stale data dosnt linger after config change
+    radarHits = Array.from({ length: 360 }, () => []);
 
     fetch('http://localhost:4000/config', {
         method: 'PUT',
